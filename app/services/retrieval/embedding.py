@@ -1,6 +1,5 @@
 import time
 import logfire
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from app.config import settings
 
 BATCH_SIZE = 50
@@ -15,7 +14,12 @@ _model_type: str | None = None  # "gemini" or "fallback"
 
 def _probe_gemini():
     """Try one embed call to verify Gemini is reachable. Returns model or None."""
+    if not settings.GEMINI_API_KEY:
+        logfire.info("GEMINI_API_KEY not set — using local sentence-transformers (all-mpnet-base-v2).")
+        return None
     try:
+        from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
         model = GoogleGenerativeAIEmbeddings(
             model="models/gemini-embedding-2-preview",
             google_api_key=settings.GEMINI_API_KEY,

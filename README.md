@@ -16,6 +16,27 @@ A production-oriented **Corrective Agentic RAG** application built with **LangGr
 
 ---
 
+## Zero-Card Local Quickstart (No Cloud Accounts Required)
+
+You can run the full Corrective RAG API and evaluation suite locally **without Qdrant Cloud, Portkey, Gemini, or any credit card**:
+
+- **Vector DB:** Embedded local Qdrant (`./qdrant_local`) — auto-enabled when `QDRANT_CLUSTER_ENDPOINT` is blank.
+- **Embeddings:** Local `sentence-transformers` (`all-mpnet-base-v2`) — auto-enabled when `GEMINI_API_KEY` is blank.
+- **LLM Inference:** Auto-selects `Portkey` → direct `Groq` (1 free key, no card) → local `Ollama` (`ollama pull llama3.1:8b`, 100% offline).
+
+```bash
+# 1. Seed the local Qdrant vector store from the enterprise golden docs
+python -m app.ingestion.seed_local
+
+# 2. Start the FastAPI backend
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# 3. Run the evaluation benchmark suite (in a second terminal)
+python -m evals.run_evals --api-url http://localhost:8000/query --out-dir evals/results
+```
+
+---
+
 ## Evaluation Benchmarks
 
 Run the reproducible benchmark suite against your running FastAPI server to generate fresh metrics and a Markdown report (`evals/results/latest_report.md`):

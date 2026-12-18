@@ -4,6 +4,7 @@ from app.gateway.client import (
     get_langchain_llm,
     get_portkey_client,
     portkey_client,
+    resolve_llm_backend,
 )
 
 __all__ = [
@@ -12,4 +13,5 @@ __all__ = [
     "get_langchain_llm",
     "get_portkey_client",
     "portkey_client",
+    "resolve_llm_backend",
 ]

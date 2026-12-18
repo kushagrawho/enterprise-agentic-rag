@@ -30,6 +30,8 @@ wheels/
 # Local Vector Store
 index.faiss
 metadata.pkl
+qdrant_local/
+checkpoints.db
 
 # Data
 

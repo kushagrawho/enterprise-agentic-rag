@@ -9,15 +9,24 @@ _client = None
 
 
 def get_qdrant_client():
-    """Lazily initialize and return the singleton QdrantClient."""
+    """
+    Lazily initialize and return the singleton QdrantClient.
+    Uses Qdrant Cloud when QDRANT_CLUSTER_ENDPOINT is set; otherwise falls back to
+    embedded local disk mode (`QDRANT_LOCAL_PATH`) with zero signup or Docker needed.
+    """
     global _client
     if _client is None:
         from qdrant_client import QdrantClient
 
-        _client = QdrantClient(
-            url=settings.QDRANT_URL,
-            api_key=settings.QDRANT_API_KEY,
-        )
+        if settings.QDRANT_URL:
+            logfire.info(f"Connecting to remote Qdrant cluster: {settings.QDRANT_URL}")
+            _client = QdrantClient(
+                url=settings.QDRANT_URL,
+                api_key=settings.QDRANT_API_KEY,
+            )
+        else:
+            logfire.info(f"Using embedded local Qdrant at: {settings.QDRANT_LOCAL_PATH}")
+            _client = QdrantClient(path=settings.QDRANT_LOCAL_PATH)
     return _client
 
 
