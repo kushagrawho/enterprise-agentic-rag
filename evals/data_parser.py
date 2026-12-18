@@ -16,8 +16,19 @@ from app.ingestion.loaders.text import parse_text
 from app.ingestion.loaders.html import parse_html
 from app.ingestion.chunking.splitter import chunk_text
 
-TRUE_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "true_data")
-NOISY_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "noisy_data")
+def _resolve_data_root() -> str:
+    """Resolve DATA/ vs data/ safely on case-sensitive Linux/macOS filesystems."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for candidate in ("DATA", "data"):
+        path = os.path.join(repo_root, candidate)
+        if os.path.isdir(path):
+            return path
+    return os.path.join(repo_root, "DATA")
+
+
+DATA_ROOT = _resolve_data_root()
+TRUE_DATA_DIR = os.path.join(DATA_ROOT, "true_data")
+NOISY_DATA_DIR = os.path.join(DATA_ROOT, "noisy_data")
 NOISY_ALLOWED_EXTS = {".pptx", ".docx", ".txt"}
 
 

@@ -1,36 +1,32 @@
 import time
 import logfire
-from flashrank import Ranker, RerankRequest
 
 # Lazy initialization - Ranker is loaded on first use to ensure logfire.configure() has run
 _ranker = None
 
 
-def _get_ranker() -> Ranker:
+def _get_ranker():
     """
-    Initializes the FlashRank engine lazily. 
-    FlashRank uses a local ONNX model (ms-marco-MiniLM-L-6-v2) for ultra-fast reranking.
+    Initializes the FlashRank engine lazily.
+    FlashRank uses a local ONNX model (ms-marco-MiniLM-L-6-v2) for fast reranking.
     """
     global _ranker
     if _ranker is None:
-        logfire.info("🧠 Initializing FlashRank Model (TinyBERT) locally...")
+        from flashrank import Ranker
+
+        logfire.info("🧠 Initializing FlashRank Model locally...")
         try:
-            # We use a specific cache directory to avoid permission issues in production
+            # Use /tmp cache directory to avoid permission issues in Cloud Run / containers
             _ranker = Ranker(cache_dir="/tmp/flashrank")
         except Exception:
             _ranker = Ranker()
     return _ranker
 
 
-
 def rerank_documents(query: str, documents: list[str], top_n: int = 5) -> list[str]:
     """
-    Refines retrieval results by re-scoring documents against the query semantically.
-    
-    Why FlashRank? 
-    Standard vector search (Cosine Similarity) is fast but mathematically "fuzzy."
-    FlashRank uses a Cross-Encoder approach which is much more precise but usually slow.
-    FlashRank solves this by using highly optimized, quantized ONNX models locally.
+    Refines retrieval results by re-scoring documents against the query semantically
+    using a quantized ONNX cross-encoder (FlashRank).
     """
     if not documents:
         return []
@@ -39,29 +35,23 @@ def rerank_documents(query: str, documents: list[str], top_n: int = 5) -> list[s
     logfire.info(f"📡 [Reranker] Sending {len(documents)} docs to FlashRank Cross-Encoder...")
 
     try:
+        from flashrank import RerankRequest
+
         ranker = _get_ranker()
-        
-        # FlashRank expects a list of dictionaries with 'id' and 'text'
-        passages = [
-            {"id": i, "text": doc}
-            for i, doc in enumerate(documents)
-        ]
+        passages = [{"id": i, "text": doc} for i, doc in enumerate(documents)]
 
         request = RerankRequest(query=query, passages=passages)
         results = ranker.rerank(request)
-        
-        # Results are returned sorted by highest semantic score first
-        reranked_docs = []
-        for res in results[:top_n]:
-            reranked_docs.append(res['text'])
+
+        reranked_docs = [res["text"] for res in results[:top_n]]
 
         duration = time.time() - start_time
-        top_score = results[0]['score'] if results else 'N/A'
+        top_score = results[0]["score"] if results else "N/A"
         logfire.info(f"✅ [Reranker] Done in {duration:.2f}s. Top semantic score: {top_score}")
-        
+
         return reranked_docs
 
     except Exception as e:
         logfire.error(f"❌ [Reranker] Semantic Reranking Failed: {e}")
-        # Fallback to the original Qdrant order to ensure the user still gets an answer
+        # Fallback to the original order so the user still gets an answer
         return documents[:top_n]

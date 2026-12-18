@@ -68,7 +68,8 @@ def _prep_samples(golden_dataset: dict) -> list:
         response = s.get("actual_response", "").strip()
         if not response:
             continue
-        raw_contexts = s.get("actual_contexts") or s.get("relevant_contexts") or []
+        # Never fall back to ground-truth relevant_contexts; score only what the system retrieved
+        raw_contexts = s.get("actual_contexts") or []
         contexts = [c[:CONTEXT_TRUNCATE] for c in raw_contexts[:CONTEXT_LIMIT]]
         valid.append({**s, "actual_contexts": contexts})
     return valid
