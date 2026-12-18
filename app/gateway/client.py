@@ -1,44 +1,63 @@
-import logfire
-from portkey_ai import Portkey, createHeaders, PORTKEY_GATEWAY_URL
-from langchain_openai import ChatOpenAI
-
+from typing import Optional
 from app.config import settings
 
 
 # Production gateway config:
-#   - Fallback: primary @rag/llama-3.3-70b-versatile → @brag/llama-3.1-8b-instant on failure
-#   - Cache: semantic mode (requires Portkey Enterprise — silently falls back to simple on free/starter)
+#   - Fallback: primary @rag/llama-3.3-70b-versatile -> @brag/llama-3.1-8b-instant on failure
+#   - Cache: simple mode (semantic mode requires Portkey Enterprise)
 #   - Retry: 2 attempts on rate limit / server error before triggering the fallback target
 GATEWAY_CONFIG = {
     "strategy": {"mode": "fallback"},
     "cache": {"mode": "simple"},
     "retry": {
         "attempts": 2,
-        "on_status_codes": [429, 503]
+        "on_status_codes": [429, 503],
     },
     "targets": [
         {"override_params": {"model": f"@{settings.GROQ_SLUG}/llama-3.3-70b-versatile"}},
         {"override_params": {"model": f"@{settings.GROQ_SLUG_2}/llama-3.1-8b-instant"}},
-    ]
+    ],
 }
 
-portkey_client = Portkey(
-    api_key=settings.PORTKEY_API_KEY,
-    config=GATEWAY_CONFIG
-)
+_portkey_client = None
 
 
-def get_langchain_llm(feature: str = "rag") -> ChatOpenAI:
+def get_portkey_client():
+    """Lazily initialize and return the singleton Portkey client."""
+    global _portkey_client
+    if _portkey_client is None:
+        from portkey_ai import Portkey
+
+        _portkey_client = Portkey(
+            api_key=settings.PORTKEY_API_KEY,
+            config=GATEWAY_CONFIG,
+        )
+    return _portkey_client
+
+
+class _LazyPortkeyProxy:
+    """Backward-compatible proxy so `portkey_client.chat...` stays lazy at import time."""
+
+    def __getattr__(self, item):
+        return getattr(get_portkey_client(), item)
+
+
+portkey_client = _LazyPortkeyProxy()
+
+
+def get_langchain_llm(feature: str = "rag"):
     """
     Returns a Portkey-backed ChatOpenAI — a drop-in for ChatGroq in LangChain nodes.
 
     Why ChatOpenAI and not ChatGroq:
-      Portkey is a proxy. It exposes an OpenAI-compatible endpoint at PORTKEY_GATEWAY_URL.
+      Portkey is a proxy exposing an OpenAI-compatible endpoint at PORTKEY_GATEWAY_URL.
       ChatGroq is hardwired to Groq's API and does not support routing through a proxy.
-      ChatOpenAI supports base_url (points at Portkey) and default_headers (passes Portkey
-      auth + config). The @rag/model-name format is Portkey-specific — Groq's own client
-      does not understand it. You are still using Groq models; Portkey is just in the middle.
+      ChatOpenAI supports base_url (pointing at Portkey) and default_headers (passing
+      Portkey auth + config).
     """
+    from portkey_ai import PORTKEY_GATEWAY_URL, createHeaders
+    from langchain_openai import ChatOpenAI
+
     return ChatOpenAI(
         api_key=settings.PORTKEY_API_KEY,
         base_url=PORTKEY_GATEWAY_URL,
@@ -50,10 +69,11 @@ def get_langchain_llm(feature: str = "rag") -> ChatOpenAI:
             metadata={
                 "feature": feature,
                 "_user": "rag-system",
-                "environment": "production"
-            }
-        )
+                "environment": "production",
+            },
+        ),
     )
+
 
 def extract_cache_status(response) -> str:
     """
@@ -63,7 +83,9 @@ def extract_cache_status(response) -> str:
     for attr in ("_raw_response", "_response", "_http_response"):
         raw = getattr(response, attr, None)
         if raw is not None:
-            status = getattr(raw, "headers", {}).get("x-portkey-cache-status", "")
-            if status:
-                return status.upper()
+            headers = getattr(raw, "headers", None) or {}
+            # Case-insensitive lookup for HTTP headers
+            for k, v in headers.items():
+                if k.lower() == "x-portkey-cache-status" and v:
+                    return str(v).upper()
     return "MISS"
