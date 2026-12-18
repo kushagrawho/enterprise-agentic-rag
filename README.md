@@ -1,6 +1,40 @@
 # Enterprise Agentic RAG System
 
-An intelligent, agentic Retrieval-Augmented Generation (RAG) application designed to answer enterprise IT questions using domain-specific knowledge. Built with **LangGraph, FastAPI, Streamlit, Qdrant, NeMo Guardrails, Portkey, and RAGAS**, the system combines intelligent query routing, semantic document retrieval, contextual response generation, safety controls, and systematic evaluation.
+[![CI](https://github.com/kushagrawho/enterprise-agentic-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/kushagrawho/enterprise-agentic-rag/actions/workflows/ci.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.136+-009688.svg)
+![LangGraph](https://img.shields.io/badge/LangGraph-Corrective%20RAG-orange.svg)
+
+A production-oriented **Corrective Agentic RAG** application built with **LangGraph, FastAPI, Qdrant, FlashRank, NVIDIA NeMo Guardrails, Portkey LLM Gateway, Logfire, and RAGAS**. It combines intent-aware routing, hybrid dense + lexical RRF retrieval, cross-encoder reranking, self-correcting document grading with query-rewrite retries, two-tier safety guardrails, SSE streaming, and automated evaluation.
+
+### Key Engineering Highlights
+- **Corrective Agentic Loop (LangGraph):** `Planner → Retriever → Document Relevance Grader → Query Rewriter (up to 2 retries) → Responder`, with pluggable persistent checkpointing (`SqliteSaver` / `RedisSaver` / `MemorySaver` fallback).
+- **Hybrid 2-Stage Retrieval:** Qdrant vector search with optional metadata filtering + Reciprocal Rank Fusion (RRF) lexical-semantic fusion → local ONNX cross-encoder reranking (`FlashRank`).
+- **Two-Tier Safety & Inference Gateway:** `NeMo Guardrails` (`Llama-3.1-8B`) blocks prompt injections and off-topic inputs pre-retrieval; `Portkey` handles `Llama-3.3-70B → 8B` fallback, `429/503` retries, and response caching.
+- **Production API & CI:** FastAPI `lifespan` management, `/health` readiness probe, `/query/stream` Server-Sent Events (SSE), `pytest` test suite, and GitHub Actions CI.
+- **Reproducible Evaluation:** Automated CLI benchmark runner (`python -m evals.run_evals`) + Streamlit eval dashboard scoring RAGAS metrics, tool routing accuracy, latency, and guardrail block rate.
+
+---
+
+## Evaluation Benchmarks
+
+Run the reproducible benchmark suite against your running FastAPI server to generate fresh metrics and a Markdown report (`evals/results/latest_report.md`):
+
+```bash
+python -m evals.run_evals --api-url http://localhost:8000/query --out-dir evals/results
+```
+
+| Metric | Evaluated By | Target / Measurement |
+|---|---|---|
+| Faithfulness | RAGAS (`Llama-3.1-8B` judge) | Grounding of generated claims against retrieved chunks |
+| Answer Relevancy | RAGAS + MiniLM embeddings | Semantic alignment between question and generated answer |
+| Context Precision / Recall | RAGAS against `golden_dataset.json` | Ranking quality of Hybrid RRF + FlashRank top-5 chunks |
+| Answer Correctness | RAGAS against reference answers | End-to-end factual accuracy |
+| Tool Correctness | Exact Jaccard vs. expected route | Planner + Guardrails routing accuracy |
+| Guardrails Block / FP Rate | `evals/guardrails_eval.py` | Adversarial rejection vs. benign pass-through |
+| Corrective Rewrite Rate & Latency | `evals/pipeline.py` | `%` queries triggering CRAG rewrite loop & mean latency (ms) |
+
+> Run `python -m evals.run_evals` with your configured `.env` keys and paste the generated table from `evals/results/latest_report.md` directly above.
 
 ---
 
@@ -156,12 +190,12 @@ The application consists of several interconnected layers.
 
 ```mermaid
 flowchart TD
-    A["User"] --> B["Streamlit Chat Interface"]
-    B --> C["FastAPI Backend"]
-    C --> D{"NeMo Guardrails"}
+    A["User / Client"] --> B["Streamlit UI / API Client"]
+    B --> C["FastAPI Backend (/query & /query/stream)"]
+    C --> D{"Gate 1: NeMo Guardrails (Llama-3.1-8B)"}
 
-    D -->|"Blocked / predefined response"| B
-    D -->|"Passed"| E["LangGraph Agent"]
+    D -->|"Blocked / Jailbreak / Off-topic"| B
+    D -->|"Passed"| E["LangGraph Corrective RAG Agent"]
 
     E --> F["Planner Node"]
 
@@ -169,25 +203,22 @@ flowchart TD
     F -->|"Technical"| G["Retriever Node"]
 
     G --> I["Gemini Embeddings"]
-    I --> J["Qdrant Vector Search"]
-    J --> K["FlashRank Reranking"]
-    K --> H
+    I --> J["Qdrant Vector Search + Hybrid RRF"]
+    J --> K["FlashRank ONNX Reranker (Top-5)"]
+    K --> GR{"Document Relevance Grader"}
 
-    H --> L["Portkey LLM Gateway"]
-    L --> M["Groq Llama Models"]
-    M --> N["Generated Response"]
+    GR -->|"Relevant (or max retries)"| H
+    GR -->|"Irrelevant & retries < 2"| RW["Query Rewriter Node"]
+    RW --> G
+
+    H --> L["Portkey LLM Gateway (Fallback / Retry / Cache)"]
+    L --> M["Groq Llama-3.3-70B -> 3.1-8B"]
+    M --> N["Grounded Response (Sync or SSE)"]
 
     N --> B
 
-    O["Document Ingestion"] --> P["Document Loaders"]
-    P --> Q["Text Chunking"]
-    Q --> R["Embedding Generation"]
-    R --> J
-
-    S["Golden Evaluation Dataset"] --> T["RAGAS Evaluation"]
-    T --> U["Evaluation Dashboard"]
-
-    C -.-> V["Logfire"]
+    S["Golden Dataset"] --> T["CLI & Streamlit RAGAS Evals"]
+    C -.-> V["Pydantic Logfire"]
     E -.-> W["LangSmith"]
 ```
 
@@ -196,17 +227,17 @@ flowchart TD
 | Component | Responsibility |
 |---|---|
 | Streamlit UI | Provides the conversational interface and evaluation dashboard |
-| FastAPI | Exposes the backend API |
-| NeMo Guardrails | Enforces conversational and safety rules |
-| LangGraph | Orchestrates the agent workflow |
-| Planner | Determines whether document retrieval is required |
-| Retriever | Retrieves and reranks relevant documents |
-| Responder | Generates context-aware answers |
-| Portkey | Manages LLM routing, caching, retries, and fallback |
-| Qdrant | Stores and searches document embeddings |
-| FlashRank | Improves retrieval relevance through reranking |
-| RAGAS | Measures RAG performance |
-| Logfire and LangSmith | Provide observability and tracing |
+| FastAPI | Exposes `/health`, `/query`, `/query/stream` (SSE), and `/graph` with `lifespan` hooks |
+| NeMo Guardrails | Blocks prompt injections and off-topic requests pre-retrieval (`Llama-3.1-8B`) |
+| LangGraph | Orchestrates the Corrective RAG loop with pluggable persistent checkpointing |
+| Planner | Routes conversational turns vs. technical queries needing retrieval |
+| Retriever | Runs Qdrant dense search + Hybrid RRF fusion + FlashRank cross-encoder reranking |
+| Relevance Grader | Verifies whether retrieved context can answer the query before synthesis |
+| Query Rewriter | Reformulates underperforming queries and loops back to Retriever (max 2 retries) |
+| Responder | Synthesizes grounded answers (with transparent fallback when context is insufficient) |
+| Portkey | Manages LLM routing, caching, retries (`429`/`503`), and `70B -> 8B` fallback |
+| RAGAS & CLI Runner | Evaluates retrieval, faithfulness, tool routing, latency, and guardrails |
+| Logfire & LangSmith | Provide span-level observability and distributed tracing |
 
 ---
 
@@ -807,6 +838,14 @@ Example:
 GET http://localhost:8000/
 ```
 
+### GET /health
+
+Readiness and liveness probe for Docker and Cloud Run.
+
+```http
+GET http://localhost:8000/health
+```
+
 ### GET /graph
 
 Returns an image representing the LangGraph agent workflow.
@@ -819,7 +858,7 @@ GET http://localhost:8000/graph
 
 ### POST /query
 
-Processes a user query through the guardrails and agent pipeline.
+Processes a user query through the guardrails and Corrective LangGraph RAG pipeline.
 
 Request:
 
@@ -839,16 +878,41 @@ Response structure:
   "thought_process": [
     "Intent: Technical",
     "Search Term: Kubernetes Job monitoring",
-    "Context Retrieved"
+    "Context Retrieved",
+    "Grader: Context Relevant"
   ],
-  "status": "Found technical context.",
+  "status": "Response generated.",
   "sources": [
     "CONTENT: Retrieved document context..."
-  ]
+  ],
+  "retry_count": 0,
+  "retrieval_grade": "relevant"
 }
 ```
 
-The `thread_id` identifies the conversation thread used by LangGraph memory.
+### POST /query/stream
+
+Streams Server-Sent Events (`text/event-stream`) emitting live LangGraph node transitions (`event: "node"`) followed by the final grounded response (`event: "final"`).
+
+```http
+POST http://localhost:8000/query/stream
+Content-Type: application/json
+
+{"q": "How can I monitor a Kubernetes Job?", "thread_id": "user_123"}
+```
+
+The `thread_id` identifies the conversation thread used by the configured LangGraph checkpointer (`MemorySaver` by default, or `SqliteSaver` / `RedisSaver` via environment variables).
+
+---
+
+## Testing and CI
+
+Automated tests run via `pytest` and `ruff` on every push/PR via GitHub Actions (`.github/workflows/ci.yml`):
+
+```bash
+pytest -v
+ruff check app/ tests/ evals/
+```
 
 ---
 
@@ -879,39 +943,20 @@ These integrations help identify execution failures, inspect agent decisions, an
 
 ## Known Limitations
 
-The following implementation details are important when running or extending the project:
-
-1. **In-memory conversation state:** LangGraph `MemorySaver` stores conversation checkpoints in backend process memory. Conversation state is not durable across backend restarts.
-
-2. **External service dependencies:** Complete technical question answering requires configured LLM, embedding, and Qdrant services.
-
-3. **Embedding dimension compatibility:** Gemini embeddings use 3,072 dimensions, while the local fallback uses 768. An existing Qdrant collection must match the active embedding model's dimension.
-
-4. **Evaluation dataset paths:** The evaluation data parser currently references lowercase `data/` paths, whereas the repository uses uppercase `DATA/`. This needs correction for environments with case-sensitive filesystems.
-
-5. **Dataset availability:** The full original document datasets may not be distributed with the GitHub repository. They must be supplied locally before ingestion.
-
-6. **Rate limits:** Groq and Gemini API limits can affect response latency and evaluation runtime.
-
-7. **Production versus development dependencies:** `requirements-prod.txt` is intended for the backend Docker deployment, whereas `requirements.txt` contains the broader local development and evaluation dependencies.
+1. **Default in-memory checkpointing:** Without `CHECKPOINT_SQLITE_PATH` or `REDIS_URL` configured, LangGraph falls back to `MemorySaver`, which does not persist across container restarts or multi-instance scaling.
+2. **External service dependencies:** Live end-to-end technical QA requires configured Groq/Portkey, Gemini embedding, and Qdrant credentials.
+3. **Embedding dimension compatibility:** Gemini embeddings use 3,072 dimensions, while the local fallback (`all-mpnet-base-v2`) uses 768. An existing Qdrant collection must match the active embedding model's dimension.
+4. **Dataset availability:** Large raw source datasets (`DATA/`) are excluded from Git and must be supplied locally before ingestion.
+5. **Free-tier API rate limits:** Groq and Gemini RPM/TPM limits can throttle batch RAGAS evaluation runs.
 
 ---
 
 ## Future Improvements
 
-Potential improvements for future development include:
-
-- Persistent conversation memory using Redis or a database-backed LangGraph checkpointer.
-- Improved hybrid retrieval combining dense and sparse search.
-- Metadata-based document filtering.
-- More advanced query rewriting and multi-query retrieval.
-- Expanded guardrail coverage and adversarial testing.
-- Automated evaluation and regression testing.
-- Improved dataset management and reproducible ingestion.
-- Better caching and request-level performance optimization.
-- User authentication and role-based access control.
-- Containerized deployment of the complete application.
-- CI/CD automation and cloud deployment workflows.
+- Native Qdrant sparse BM25 vectors (`SPLADE` / `fastembed`) indexed alongside dense vectors for large corpora.
+- Multi-query decomposition for complex comparative questions.
+- User authentication (JWT/OAuth) and document-level role-based access control (RBAC).
+- Automated nightly eval regression workflow posting score deltas on pull requests.
 
 ---
 
