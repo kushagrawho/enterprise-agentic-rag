@@ -23,16 +23,17 @@ class Settings:
     GROQ_SLUG =  "rag"     # primary: @rag/llama-3.3-70b-versatile
     GROQ_SLUG_2 = "brag"  # fallback: @brag/llama-3.1-8b-instant
 
-    
     # --- OBSERVABILITY ---
     LANGSMITH_TRACING = os.getenv("LANGSMITH_TRACING", "true")
     LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY")
     LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "rag_scale_test")
     LANGSMITH_ENDPOINT = os.getenv("LANGSMITH_ENDPOINT", "https://api.smith.langchain.com")
 
-# Apply LangChain environment variables for automatic tracing
-os.environ["LANGCHAIN_TRACING_V2"] = os.getenv("LANGSMITH_TRACING", "true")
-os.environ["LANGCHAIN_API_KEY"] = os.getenv("LANGSMITH_API_KEY", "")
+# Apply LangChain environment variables only when a LangSmith API key is configured
+_langsmith_key = os.getenv("LANGSMITH_API_KEY", "").strip()
+_tracing_requested = os.getenv("LANGSMITH_TRACING", "true").lower() == "true"
+os.environ["LANGCHAIN_TRACING_V2"] = "true" if (_langsmith_key and _tracing_requested) else "false"
+os.environ["LANGCHAIN_API_KEY"] = _langsmith_key
 os.environ["LANGCHAIN_PROJECT"] = os.getenv("LANGSMITH_PROJECT", "rag_scale_test")
 os.environ["LANGCHAIN_ENDPOINT"] = os.getenv("LANGSMITH_ENDPOINT", "https://api.smith.langchain.com")
 

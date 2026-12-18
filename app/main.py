@@ -17,12 +17,12 @@ logfire.configure(
 )
 
 # Now safe to import app modules - logfire is already active
-from fastapi import FastAPI, Response
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi import FastAPI, Response  # noqa: E402
+from fastapi.responses import StreamingResponse  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 
-from app.agents.graph import rag_agent
-from app.guardrails import guard, initialize_rails
+from app.agents.graph import rag_agent  # noqa: E402
+from app.guardrails import guard, initialize_rails  # noqa: E402
 
 
 @asynccontextmanager

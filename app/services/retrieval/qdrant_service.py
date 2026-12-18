@@ -57,12 +57,19 @@ def hybrid_rrf_rerank(
         lex_score = (matched_unique / len(query_terms)) + 0.1 * tf_bonus
         lexical_scores.append((idx, lex_score))
 
-    lexical_sorted = sorted(lexical_scores, key=lambda pair: pair[1], reverse=True)
-    lexical_ranks = {idx: rank for rank, (idx, _) in enumerate(lexical_sorted, start=1)}
+    lexical_matched = sorted(
+        [(idx, score) for idx, score in lexical_scores if score > 0],
+        key=lambda pair: pair[1],
+        reverse=True,
+    )
+    lexical_ranks = {idx: rank for rank, (idx, _) in enumerate(lexical_matched, start=1)}
 
     scored = []
     for idx, item in enumerate(candidates):
-        rrf_score = (1.0 / (k + dense_ranks[idx])) + (1.0 / (k + lexical_ranks[idx]))
+        dense_term = 1.0 / (k + dense_ranks[idx])
+        # Only documents with actual lexical matches contribute to the sparse RRF term
+        lexical_term = (1.0 / (k + lexical_ranks[idx])) if idx in lexical_ranks else 0.0
+        rrf_score = dense_term + lexical_term
         scored.append({**item, "rrf_score": round(rrf_score, 6)})
 
     scored.sort(key=lambda item: item["rrf_score"], reverse=True)
