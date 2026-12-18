@@ -1,0 +1,4 @@
+# Ensure GitHub Linguist reports Python as the primary repository language
+notebooks/** linguist-vendored
+DOCS/** linguist-documentation
+*.ipynb linguist-vendored
