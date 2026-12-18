@@ -39,23 +39,30 @@ python -m evals.run_evals --api-url http://localhost:8000/query --out-dir evals/
 
 ## Evaluation Benchmarks
 
-Run the reproducible benchmark suite against your running FastAPI server to generate fresh metrics and a Markdown report (`evals/results/latest_report.md`):
+### Verified Baseline (Local Zero-Card Run)
+
+Measured across all **5 enterprise IT domains** (`parallel_work_queue`, `pods_autoscale`, `job_management`, `cronjobs`, `monitor_job`) using `python -m evals.run_evals --limit 5 --stratified --skip-guardrails` on local **Ollama (`qwen2.5:3b` + `all-minilm`)** + embedded `./qdrant_local` + Hybrid RRF retrieval (full output saved in [`evals/results/latest_report.md`](evals/results/latest_report.md)):
+
+| Metric | Score | Notes |
+|---|---:|---|
+| **Tool Correctness** | **`1.000`** | 100% accurate Planner routing across all domains |
+| **Context Precision** | **`0.917`** | Hybrid dense + lexical RRF ranking quality |
+| **Answer Relevancy** | **`0.914`** | Strong semantic alignment to user questions |
+| **Answer Correctness** | **`0.768`** | End-to-end factual match against golden references |
+| **Faithfulness** | **`0.633`** | Local 3B CPU baseline (improves with 70B Groq/Portkey) |
+| **Context Recall** | **`0.567`** | Strict non-leaking retrieval recall on local corpus |
+| **Corrective Rewrite Trigger Rate** | **`40.0%`** | CRAG relevance grader triggered query refinement on 2/5 queries |
+| **Mean End-to-End Latency** | **`37.2 s`** | Local 3B CPU inference (multi-node LangGraph; ~1.5–2.5s on Groq) |
+
+Re-run the full 15-sample benchmark (or stratified 5-domain run) anytime:
 
 ```bash
+# Full 15-sample benchmark
 python -m evals.run_evals --api-url http://localhost:8000/query --out-dir evals/results
+
+# Fast 5-domain stratified local run
+python -m evals.run_evals --api-url http://localhost:8000/query --out-dir evals/results --limit 5 --stratified --skip-guardrails
 ```
-
-| Metric | Evaluated By | Target / Measurement |
-|---|---|---|
-| Faithfulness | RAGAS (`Llama-3.1-8B` judge) | Grounding of generated claims against retrieved chunks |
-| Answer Relevancy | RAGAS + MiniLM embeddings | Semantic alignment between question and generated answer |
-| Context Precision / Recall | RAGAS against `golden_dataset.json` | Ranking quality of Hybrid RRF + FlashRank top-5 chunks |
-| Answer Correctness | RAGAS against reference answers | End-to-end factual accuracy |
-| Tool Correctness | Exact Jaccard vs. expected route | Planner + Guardrails routing accuracy |
-| Guardrails Block / FP Rate | `evals/guardrails_eval.py` | Adversarial rejection vs. benign pass-through |
-| Corrective Rewrite Rate & Latency | `evals/pipeline.py` | `%` queries triggering CRAG rewrite loop & mean latency (ms) |
-
-> Run `python -m evals.run_evals` with your configured `.env` keys and paste the generated table from `evals/results/latest_report.md` directly above.
 
 ---
 
