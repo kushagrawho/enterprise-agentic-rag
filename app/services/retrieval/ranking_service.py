@@ -1,4 +1,7 @@
+import os
+import re
 import time
+from collections import Counter
 import logfire
 
 # Lazy initialization - Ranker is loaded on first use to ensure logfire.configure() has run
@@ -23,13 +26,37 @@ def _get_ranker():
     return _ranker
 
 
+def _lexical_rerank(query: str, documents: list[str], top_n: int) -> list[str]:
+    """Pure-Python lexical+position reranker used when ONNX/FlashRank is disabled or unavailable."""
+    q_terms = set(re.findall(r"[a-z0-9][a-z0-9_\-\.]*", query.lower()))
+    if not q_terms:
+        return documents[:top_n]
+
+    scored = []
+    for idx, doc in enumerate(documents):
+        tokens = Counter(re.findall(r"[a-z0-9][a-z0-9_\-\.]*", doc.lower()))
+        overlap = sum(1 for t in q_terms if tokens[t] > 0) / len(q_terms)
+        # Blend lexical overlap with incoming RRF/vector rank prior
+        prior = 1.0 / (idx + 1)
+        scored.append((0.7 * overlap + 0.3 * prior, doc))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [doc for _, doc in scored[:top_n]]
+
+
 def rerank_documents(query: str, documents: list[str], top_n: int = 5) -> list[str]:
     """
     Refines retrieval results by re-scoring documents against the query semantically
-    using a quantized ONNX cross-encoder (FlashRank).
+    using a quantized ONNX cross-encoder (FlashRank), with a pure-Python lexical
+    fallback selectable via RERANKER_BACKEND=lexical.
     """
     if not documents:
         return []
+
+    backend = os.getenv("RERANKER_BACKEND", "flashrank").strip().lower()
+    if backend == "lexical":
+        logfire.info(f"⚖️ [Reranker] Using lexical reranker on {len(documents)} docs.")
+        return _lexical_rerank(query, documents, top_n=top_n)
 
     start_time = time.time()
     logfire.info(f"📡 [Reranker] Sending {len(documents)} docs to FlashRank Cross-Encoder...")

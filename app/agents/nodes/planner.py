@@ -27,22 +27,27 @@ def planner_node(state: AgentState):
         else state.get("current_query", "")
     )
 
-    prompt = f"""
-    You are an intelligent Assistant Planner.
-    Analyze the conversation history and the latest user message.
+    prompt = f"""You are a routing planner for an Enterprise IT RAG assistant.
+Decide whether the user's latest message needs documentation search or is purely conversational.
 
-    CONVERSATION HISTORY:
-    {history}
+Rules:
+- Output ONLY `CONVERSATIONAL` if the message is a greeting/farewell/thanks (e.g., "hi", "hello", "thanks") OR asks about something already stated in CONVERSATION HISTORY (e.g., "what did I just ask?", "what is my name?").
+- For ANY technical, IT, Kubernetes, Redis, Databricks, Intel, cloud, networking, or "how to / what is / difference between" question, DO NOT output `CONVERSATIONAL` — output a concise technical search query instead.
 
-    LATEST MESSAGE:
-    "{user_message}"
+Examples:
+- User: "Hi there!" -> CONVERSATIONAL
+- User: "What is my name?" (with history "User: My name is Alex") -> CONVERSATIONAL
+- User: "What is the difference between HPA and VPA in Kubernetes?" -> Kubernetes HPA vs VPA difference
+- User: "How do you start Redis for a Kubernetes work queue?" -> start Redis Kubernetes parallel work queue
+- User: "What Databricks CLI command retrieves job details?" -> Databricks CLI jobs get command
 
-    Task:
-    1. If the latest message is a greeting (hi, hello) or a question that can be answered using ONLY the conversation history above (e.g., "what is my name"), respond with 'CONVERSATIONAL'.
-    2. If it is a technical question about Kubernetes, Intel, Databricks, or Networking that requires fresh documentation, output a refined search query.
+CONVERSATION HISTORY:
+{history if history.strip() else "(empty)"}
 
-    Output ONLY 'CONVERSATIONAL' or the search query.
-    """
+LATEST MESSAGE:
+"{user_message}"
+
+Output ONLY `CONVERSATIONAL` or the search query (no quotes, no explanation):"""
 
     with logfire.span("🧠 Planner Decision"):
         decision = _get_llm().invoke(prompt).content.strip()

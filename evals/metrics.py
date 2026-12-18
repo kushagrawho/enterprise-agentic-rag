@@ -11,12 +11,14 @@ import os
 import asyncio
 import logfire
 import pandas as pd
+from dotenv import load_dotenv
 from openai import AsyncOpenAI
+
+load_dotenv()
 
 
 from ragas.llms import llm_factory
-from ragas.embeddings import HuggingFaceEmbeddings
-from ragas import SingleTurnSample
+from ragas.embeddings import HuggingFaceEmbeddings, embedding_factory
 from ragas.metrics.collections import (
     Faithfulness,
     AnswerRelevancy,
@@ -40,18 +42,20 @@ def _build_judge():
     if api_key:
         client = AsyncOpenAI(api_key=api_key, base_url=GROQ_BASE_URL)
         llm = llm_factory(JUDGE_MODEL, provider="openai", client=client)
+        embeddings = HuggingFaceEmbeddings(
+            model="sentence-transformers/all-MiniLM-L6-v2",
+            use_api=False,
+        )
         is_local = False
     else:
         ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
         ollama_model = os.getenv("OLLAMA_MODEL", "llama3.1:8b")
+        ollama_embed = os.getenv("OLLAMA_EMBED_MODEL", "all-minilm")
         client = AsyncOpenAI(api_key="ollama", base_url=ollama_url)
         llm = llm_factory(ollama_model, provider="openai", client=client)
+        embeddings = embedding_factory("openai", model=ollama_embed, client=client)
         is_local = True
 
-    embeddings = HuggingFaceEmbeddings(
-        model="sentence-transformers/all-MiniLM-L6-v2",
-        use_api=False,
-    )
     return llm, embeddings, is_local
 
 
@@ -67,14 +71,14 @@ async def _cooldown(seconds: int, label: str, status_cb=None):
         status_cb("✅ Ready — starting next experiment.")
         
         
-def _prep_samples(golden_dataset: dict) -> list:
+def _prep_samples(golden_dataset: dict, is_local: bool = False) -> list:
     """
     Returns only samples with actual_response populated.
-    Truncates contexts to CONTEXT_TRUNCATE chars and limits to CONTEXT_LIMIT chunks
-    so a single RAGAS LLM call stays well under the 6,000 TPM ceiling.
-    (Live contexts from Qdrant are ~1,500 chars each — without truncation a single
-    Faithfulness request exceeds 7,000 tokens which hard-fails on the on_demand tier.)
+    Applies tighter truncation for Groq's 6,000 TPM on-demand tier, while allowing
+    richer context windows when scoring locally with Ollama.
     """
+    ctx_limit = 3 if is_local else CONTEXT_LIMIT
+    ctx_trunc = 1000 if is_local else CONTEXT_TRUNCATE
     valid = []
     for s in golden_dataset["rag_samples"]:
         response = s.get("actual_response", "").strip()
@@ -82,7 +86,7 @@ def _prep_samples(golden_dataset: dict) -> list:
             continue
         # Never fall back to ground-truth relevant_contexts; score only what the system retrieved
         raw_contexts = s.get("actual_contexts") or []
-        contexts = [c[:CONTEXT_TRUNCATE] for c in raw_contexts[:CONTEXT_LIMIT]]
+        contexts = [c[:ctx_trunc] for c in raw_contexts[:ctx_limit]]
         valid.append({**s, "actual_contexts": contexts})
     return valid
 
@@ -124,7 +128,7 @@ async def run_all_metrics(golden_dataset: dict, status_cb=None) -> dict:
     judge_llm, ragas_embeddings, is_local = _build_judge()
     cooldown_std = 0 if is_local else COOLDOWN_STANDARD
     cooldown_mini = 0 if is_local else COOLDOWN_MINI
-    samples = _prep_samples(golden_dataset)
+    samples = _prep_samples(golden_dataset, is_local=is_local)
 
     if not samples:
         raise ValueError("No samples with actual_response found. Run Phase 1 first.")

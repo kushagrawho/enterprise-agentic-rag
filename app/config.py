@@ -25,6 +25,7 @@ class Settings:
     # --- LOCAL OLLAMA (100% offline, zero accounts/keys) ---
     OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
     OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1:8b")
+    OLLAMA_EMBED_MODEL = os.getenv("OLLAMA_EMBED_MODEL", "all-minilm")
 
     # --- LLM GATEWAY (PORTKEY — optional in local dev) ---
     PORTKEY_API_KEY = os.getenv("PORTKEY_API_KEY")

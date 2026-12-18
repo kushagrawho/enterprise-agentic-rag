@@ -74,19 +74,46 @@ def format_markdown_report(
     return "\n".join(lines)
 
 
+def _select_samples(golden: dict, limit: int | None, stratified: bool) -> dict:
+    """Optionally subsample golden_dataset.json (stratified round-robin by domain)."""
+    samples = list(golden.get("rag_samples", []))
+    if not limit or limit >= len(samples):
+        return golden
+
+    if not stratified:
+        return {**golden, "rag_samples": samples[:limit]}
+
+    by_domain: dict[str, list[dict]] = {}
+    for s in samples:
+        by_domain.setdefault(s.get("domain", "default"), []).append(s)
+
+    selected: list[dict] = []
+    while len(selected) < limit and any(by_domain.values()):
+        for domain in list(by_domain.keys()):
+            if by_domain[domain] and len(selected) < limit:
+                selected.append(by_domain[domain].pop(0))
+    return {**golden, "rag_samples": selected}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run full Enterprise Agentic RAG evaluation suite.")
     parser.add_argument("--api-url", default="http://localhost:8000/query", help="FastAPI /query URL")
     parser.add_argument("--out-dir", default="evals/results", help="Directory for saved JSON & Markdown reports")
     parser.add_argument("--skip-guardrails", action="store_true", help="Skip guardrails eval phase")
+    parser.add_argument("--limit", type=int, default=None, help="Optional max number of RAG samples to evaluate")
+    parser.add_argument(
+        "--stratified",
+        action="store_true",
+        help="When --limit is set, sample round-robin across all domains",
+    )
     args = parser.parse_args()
 
     from evals.guardrails_eval import compute_guardrails_metrics, run_guardrails_eval
     from evals.metrics import run_all_metrics
     from evals.pipeline import load_golden_dataset, run_pipeline, save_results
 
-    golden = load_golden_dataset()
-    print(f"[1/3] Running live pipeline on {len(golden['rag_samples'])} samples -> {args.api_url}")
+    golden = _select_samples(load_golden_dataset(), limit=args.limit, stratified=args.stratified)
+    print(f"[1/3] Running live pipeline on {len(golden['rag_samples'])} samples -> {args.api_url}", flush=True)
     enriched = run_pipeline(golden, api_url=args.api_url)
 
     os.makedirs(args.out_dir, exist_ok=True)

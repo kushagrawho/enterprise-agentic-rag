@@ -67,7 +67,12 @@ def seed_local_qdrant(recreate: bool = True) -> int:
     ]
 
     client.upsert(collection_name=collection, points=points)
-    return len(points)
+    count = len(points)
+    try:
+        client.close()
+    except Exception:
+        pass
+    return count
 
 
 if __name__ == "__main__":
